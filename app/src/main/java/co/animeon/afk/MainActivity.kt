@@ -108,6 +108,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         selectedUrl = savedInstanceState?.getString(STATE_SELECTED_URL) ?: DEFAULT_URL
         configureWindow()
+        CookieManager.getInstance().setAcceptCookie(true)
         createScreen(savedInstanceState)
     }
 
@@ -199,7 +200,6 @@ class MainActivity : Activity() {
         }
         ViewCompat.requestApplyInsets(root)
 
-        CookieManager.getInstance().setAcceptCookie(true)
         val webState = savedInstanceState?.getBundle(STATE_WEB_VIEW)
         val restored = webState != null && webView.restoreState(webState) != null
         if (!restored) webView.loadUrl(selectedUrl)
@@ -362,6 +362,9 @@ class MainActivity : Activity() {
     private fun createWebView(): WebView {
         val view = WebView(this)
         view.setBackgroundColor(COLOR_SURFACE)
+        // The site may complete Google sign-in through a cross-origin iframe/callback.
+        // WebView blocks third-party cookies by default on modern Android.
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
         view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -400,6 +403,8 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 progressBar.progress = 100
                 progressBar.visibility = View.GONE
+                // Persist the site's authenticated session after redirects back from Google.
+                CookieManager.getInstance().flush()
             }
 
             override fun onReceivedError(
