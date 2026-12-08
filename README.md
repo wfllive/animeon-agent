@@ -19,7 +19,7 @@
 
 ## APK через GitHub Actions
 
-Workflow **Build Android APK** запускается при push в `main` или `arena/**`, при pull request и вручную через **Actions → Build Android APK → Run workflow**. Готовый устанавливаемый debug APK публикуется как artifact `animeon-afk-debug-apk` (действует 14 дней).
+Workflow **Build Android APK** запускается при push в `main` или `arena/**`, при pull request и вручную через **Actions → Build Android APK → Run workflow**. Готовый устанавливаемый debug APK публикуется как artifact `animeon-afk-debug-apk` (действует 14 дней). Для постоянной подписи с возможностью установки поверх прошлой версии задайте repository secrets `ANDROID_SIGNING_KEYSTORE_B64` (PKCS#12 keystore в Base64 с alias `animeon-afk`) и `ANDROID_SIGNING_PASSWORD` (пароль keystore и ключа); иначе GitHub runner использует временный debug-ключ и Android потребует удалить прежнюю тестовую сборку перед установкой новой.
 
 Сборка локально требует JDK 17, Gradle 8.7 и Android SDK Platform 35:
 

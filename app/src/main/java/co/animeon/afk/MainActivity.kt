@@ -2,6 +2,7 @@ package co.animeon.afk
 
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,6 +11,7 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
@@ -18,9 +20,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Message
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -75,6 +79,8 @@ class MainActivity : Activity() {
     private var backgroundService: BackgroundSessionService? = null
     private var serviceBound = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var authPopupDialog: Dialog? = null
+    private var authPopupWebView: WebView? = null
 
     private lateinit var root: FrameLayout
     private lateinit var webView: WebView
@@ -362,24 +368,7 @@ class MainActivity : Activity() {
     private fun createWebView(): WebView {
         val view = WebView(this)
         view.setBackgroundColor(COLOR_SURFACE)
-        // The site may complete Google sign-in through a cross-origin iframe/callback.
-        // WebView blocks third-party cookies by default on modern Android.
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
-        view.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            mediaPlaybackRequiresUserGesture = true
-            javaScriptCanOpenWindowsAutomatically = true
-            setSupportMultipleWindows(false)
-            loadsImagesAutomatically = true
-            allowFileAccess = false
-            allowContentAccess = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                safeBrowsingEnabled = true
-            }
-        }
+        configureWebViewSettings(view, supportMultipleWindows = true)
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
@@ -423,6 +412,17 @@ class MainActivity : Activity() {
             }
         }
         view.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean = openAuthPopup(resultMsg)
+
+            override fun onCloseWindow(window: WebView?) {
+                if (window === authPopupWebView) authPopupDialog?.dismiss()
+            }
+
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 progressBar.progress = newProgress
                 progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
@@ -460,6 +460,141 @@ class MainActivity : Activity() {
             }
         }
         return view
+    }
+
+    private fun configureWebViewSettings(view: WebView, supportMultipleWindows: Boolean) {
+        val cookies = CookieManager.getInstance()
+        cookies.setAcceptCookie(true)
+        // Some site sign-in flows use a cross-origin iframe or popup to return to AnimeOn.
+        cookies.setAcceptThirdPartyCookies(view, true)
+
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = true
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(supportMultipleWindows)
+            loadsImagesAutomatically = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                safeBrowsingEnabled = true
+            }
+        }
+    }
+
+    /** Google sign-in and many website OAuth buttons open a separate browser window. */
+    private fun openAuthPopup(resultMsg: Message?): Boolean {
+        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+
+        authPopupDialog?.dismiss()
+        val popup = WebView(this).apply {
+            setBackgroundColor(Color.WHITE)
+        }
+        configureWebViewSettings(popup, supportMultipleWindows = false)
+
+        val dialog = Dialog(this)
+        val dialogContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(14))
+            background = roundedBackground(COLOR_BACKGROUND, COLOR_STROKE, 18)
+        }
+        val popupHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val popupTitle = label("Вход на сайт", 15f, COLOR_TEXT, bold = true)
+        popupHeader.addView(
+            popupTitle,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val closeButton = TextView(this).apply {
+            text = "×"
+            textSize = 26f
+            gravity = Gravity.CENTER
+            setTextColor(COLOR_TEXT)
+            contentDescription = "Закрыть окно входа"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { dialog.dismiss() }
+        }
+        popupHeader.addView(closeButton, LinearLayout.LayoutParams(dp(42), dp(42)))
+        dialogContent.addView(popupHeader)
+        dialogContent.addView(
+            popup,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            ).apply { topMargin = dp(8) }
+        )
+        dialog.setContentView(dialogContent)
+        dialog.setOnDismissListener {
+            CookieManager.getInstance().flush()
+            if (authPopupDialog === dialog) authPopupDialog = null
+            if (authPopupWebView === popup) authPopupWebView = null
+            popup.stopLoading()
+            popup.removeAllViews()
+            popup.destroy()
+        }
+
+        popup.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean = request?.url?.let(::handleNavigation) ?: false
+
+            @Suppress("DEPRECATION")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean =
+                url?.let(Uri::parse)?.let(::handleNavigation) ?: false
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                CookieManager.getInstance().flush()
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Окно Google-входа не загрузилось. Проверьте интернет и попробуйте ещё раз.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+        popup.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView?) {
+                if (window === popup) dialog.dismiss()
+            }
+
+            override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
+                request?.deny()
+            }
+        }
+
+        authPopupDialog = dialog
+        authPopupWebView = popup
+        transport.webView = popup
+        val screenMetrics = resources.displayMetrics
+
+        dialog.show()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(COLOR_BACKGROUND))
+            setLayout(
+                (screenMetrics.widthPixels * 0.96f).toInt(),
+                (screenMetrics.heightPixels * 0.90f).toInt()
+            )
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        resultMsg.sendToTarget()
+        return true
     }
 
     private fun handleNavigation(uri: Uri): Boolean {
@@ -697,6 +832,9 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacks(sessionUiTicker)
+        authPopupDialog?.dismiss()
+        authPopupDialog = null
+        authPopupWebView = null
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         if (::webView.isInitialized) {

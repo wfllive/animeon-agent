@@ -34,6 +34,24 @@ jobs:
       - name: Install Android 35 SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
 
+      - name: Configure stable APK signing
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_B64 }}
+          SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_B64" ] && [ -n "$SIGNING_PASSWORD" ]; then
+            keystore="$RUNNER_TEMP/animeon-afk-signing.p12"
+            printf '%s' "$SIGNING_KEYSTORE_B64" | base64 --decode > "$keystore"
+            {
+              echo "ANDROID_SIGNING_KEYSTORE=$keystore"
+              echo "ANDROID_SIGNING_PASSWORD=$SIGNING_PASSWORD"
+              echo "ANDROID_SIGNING_KEY_ALIAS=animeon-afk"
+            } >> "$GITHUB_ENV"
+            echo "::notice::Using the stable APK signing key."
+          else
+            echo "::warning::Stable signing secrets are not configured; this APK uses the runner's temporary debug key."
+          fi
+
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v6
         with:
@@ -42,6 +60,8 @@ jobs:
 
       - name: Assemble debug APK
         shell: bash
+        env:
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
         run: |
           set +e
           gradle_status=1
