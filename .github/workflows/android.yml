@@ -41,7 +41,17 @@ jobs:
           cache-provider: basic
 
       - name: Assemble debug APK
-        run: gradle --no-daemon --stacktrace assembleDebug
+        shell: bash
+        run: |
+          set +e
+          gradle --no-daemon --stacktrace assembleDebug 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+          gradle_status=${PIPESTATUS[0]}
+          set -e
+          if [ "$gradle_status" -ne 0 ]; then
+            detail="$(tail -n 25 "$RUNNER_TEMP/gradle-build.log" | tr '\n' ' ' | sed 's/%/%25/g')"
+            echo "::error title=Gradle failure details::$detail"
+          fi
+          exit "$gradle_status"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
