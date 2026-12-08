@@ -3,9 +3,11 @@ package co.animeon.afk
 import android.Manifest
 import android.app.Activity
 import android.app.Dialog
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -81,6 +83,7 @@ class MainActivity : Activity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var authPopupDialog: Dialog? = null
     private var authPopupWebView: WebView? = null
+    private var mediaCommandReceiverRegistered = false
 
     private lateinit var root: FrameLayout
     private lateinit var webView: WebView
@@ -110,12 +113,23 @@ class MainActivity : Activity() {
         }
     }
 
+    private val mediaCommandReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val playing = intent?.getBooleanExtra(
+                BackgroundSessionService.EXTRA_PAGE_MEDIA_PLAYING,
+                false
+            ) ?: return
+            controlWebMedia(playing)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         selectedUrl = savedInstanceState?.getString(STATE_SELECTED_URL) ?: DEFAULT_URL
         configureWindow()
         CookieManager.getInstance().setAcceptCookie(true)
         createScreen(savedInstanceState)
+        registerMediaCommandReceiver()
     }
 
     private fun configureWindow() {
@@ -348,7 +362,7 @@ class MainActivity : Activity() {
         )
 
         val hint = label(
-            "Войдите в AnimeOn и запустите плеер. Сеанс — до 8 ч; ход сияния и влияния зависит от сайта. Расход батареи выше.",
+            "Войдите в AnimeOn, запустите видео и включите фон. В уведомлении появится управление Пауза/Продолжить. Сеанс до 8 ч; расход батареи выше.",
             11f,
             COLOR_MUTED
         ).apply {
@@ -613,6 +627,30 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun registerMediaCommandReceiver() {
+        if (mediaCommandReceiverRegistered) return
+        val filter = IntentFilter(BackgroundSessionService.ACTION_PAGE_MEDIA_CONTROL)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(mediaCommandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(mediaCommandReceiver, filter)
+        }
+        mediaCommandReceiverRegistered = true
+    }
+
+    private fun controlWebMedia(playing: Boolean) {
+        if (!::webView.isInitialized) return
+        val script = if (playing) {
+            """(function(){var a=Array.prototype.slice.call(document.querySelectorAll('video,audio'));var m=a.find(function(x){return !x.ended&&x.currentTime>0;})||a[0];if(m&&m.paused){var p=m.play();if(p&&p.catch)p.catch(function(){});}})();"""
+        } else {
+            """(function(){document.querySelectorAll('video,audio').forEach(function(m){if(!m.paused)m.pause();});})();"""
+        }
+        webView.post {
+            if (::webView.isInitialized) webView.evaluateJavascript(script, null)
+        }
+    }
+
     private fun openDestination(index: Int) {
         val destination = destinations.getOrNull(index) ?: return
         selectedUrl = destination.url
@@ -832,6 +870,10 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacks(sessionUiTicker)
+        if (mediaCommandReceiverRegistered) {
+            unregisterReceiver(mediaCommandReceiver)
+            mediaCommandReceiverRegistered = false
+        }
         authPopupDialog?.dismiss()
         authPopupDialog = null
         authPopupWebView = null
