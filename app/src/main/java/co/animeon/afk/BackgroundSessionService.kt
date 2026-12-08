@@ -271,12 +271,10 @@ class BackgroundSessionService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
+            .setSound(null)
             .setColor(0xFF8B6DFF.toInt())
             .addAction(android.R.drawable.ic_media_pause, "Остановить", stopPendingIntent)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder.setSilent(true)
-        }
         return builder.build()
     }
 
