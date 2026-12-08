@@ -44,11 +44,14 @@ jobs:
         shell: bash
         run: |
           set +e
-          gradle --no-daemon --stacktrace assembleDebug 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+          gradle --no-daemon --console=plain --stacktrace assembleDebug 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
           gradle_status=${PIPESTATUS[0]}
           set -e
           if [ "$gradle_status" -ne 0 ]; then
-            detail="$(tail -n 25 "$RUNNER_TEMP/gradle-build.log" | tr '\n' ' ' | sed 's/%/%25/g')"
+            detail="$( { grep -Ei '(^e: |^w: |Could not|Couldn.t|error:|failed to resolve)' "$RUNNER_TEMP/gradle-build.log" || true; awk '/^FAILURE:/{printing=1; count=0} printing && count++ < 12 {print}' "$RUNNER_TEMP/gradle-build.log"; } | tail -n 24 | tr '\n' ' ' | sed 's/%/%25/g')"
+            if [ -z "$detail" ]; then
+              detail="$(tail -n 25 "$RUNNER_TEMP/gradle-build.log" | tr '\n' ' ' | sed 's/%/%25/g')"
+            fi
             echo "::error title=Gradle failure details::$detail"
           fi
           exit "$gradle_status"
